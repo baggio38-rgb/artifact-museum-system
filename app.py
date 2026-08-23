@@ -16,6 +16,8 @@ import qrcode
 import streamlit as st
 from PIL import Image
 from docx import Document
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 try:
     import gspread
@@ -185,6 +187,62 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   color:var(--atayal-deep);
   font-weight:700;
   margin-bottom:8px;
+}
+
+
+/* ===== 可讀性優化：強制管理介面使用深色文字 ===== */
+h1,h2,h3,h4,h5,h6,
+[data-testid="stMarkdownContainer"] h1,
+[data-testid="stMarkdownContainer"] h2,
+[data-testid="stMarkdownContainer"] h3 {
+  color:#173c33 !important;
+  text-shadow:none !important;
+}
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stCaptionContainer"],
+[data-testid="stWidgetLabel"] p,
+.stRadio label p,
+.stCheckbox label p {
+  color:#2f3f39 !important;
+}
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMarkdownContainer"] p,
+div[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stCaptionContainer"] {
+  color:#3a4742 !important;
+}
+[data-baseweb="input"] > div,
+[data-baseweb="textarea"] > div,
+input, textarea {
+  background:#fffdfa !important;
+  color:#1f2f2a !important;
+}
+input::placeholder, textarea::placeholder {
+  color:#7a817d !important;
+  opacity:1 !important;
+}
+[data-testid="stRadio"] label,
+[data-testid="stCheckbox"] label {
+  color:#233a32 !important;
+}
+hr { border-color:#d5c7b5 !important; }
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  background:rgba(255,253,249,.97) !important;
+  border:1px solid #cdbda8 !important;
+  box-shadow:0 5px 18px rgba(36,57,48,.08) !important;
+}
+.stButton > button,
+.stDownloadButton > button,
+.stFormSubmitButton > button {
+  background:#173c33 !important;
+  color:#ffffff !important;
+  border:1px solid #173c33 !important;
+  font-weight:700 !important;
+}
+.stButton > button:hover,
+.stDownloadButton > button:hover,
+.stFormSubmitButton > button:hover {
+  background:#245c4c !important;
+  border-color:#245c4c !important;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -496,6 +554,40 @@ def make_qr(url):
     bio=io.BytesIO(); img.save(bio, format='PNG'); return bio.getvalue()
 
 
+def build_excel_export(rows):
+    """把目前清單匯出為 Excel，保留完整欄位並做基本格式整理。"""
+    export_rows = rows or []
+    df = pd.DataFrame(export_rows)
+    for h in HEADERS:
+        if h not in df.columns:
+            df[h] = ''
+    df = df[HEADERS]
+    for col in ['可否展示','可否借出','教育推廣用品','是否公開']:
+        if col in df.columns:
+            df[col] = df[col].apply(lambda v: '是' if truthy(v) else '否' if str(v).strip() else '')
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine='openpyxl') as writer:
+        df.to_excel(writer, index=False, sheet_name='文物清單')
+        ws = writer.book['文物清單']
+        ws.freeze_panes = 'A2'
+        ws.auto_filter.ref = ws.dimensions
+        header_fill = PatternFill('solid', fgColor='1F5A46')
+        header_font = Font(color='FFFFFF', bold=True)
+        for cell in ws[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+        for col_idx, col_name in enumerate(df.columns, start=1):
+            values = [str(col_name)] + [str(v or '') for v in df[col_name].tolist()]
+            width = min(max(max((len(v) for v in values), default=8) + 2, 10), 38)
+            ws.column_dimensions[get_column_letter(col_idx)].width = width
+            for cell in ws[get_column_letter(col_idx)]:
+                if cell.row > 1:
+                    cell.alignment = Alignment(vertical='top', wrap_text=True)
+    bio.seek(0)
+    return bio.getvalue()
+
+
 def public_base_url():
     base = str(get_secret('PUBLIC_BASE_URL', '') or '').strip().rstrip('/')
     if not base:
@@ -683,6 +775,21 @@ if page=='文物清單':
     q=st.text_input('搜尋', placeholder='搜尋編碼、名稱、年代、族別、部落…')
     if q:
         qq=q.lower(); rows=[x for x in rows if qq in ' '.join(str(v) for v in x.values()).lower()]
+
+    export_col, count_col = st.columns([1.3, 4.7])
+    with export_col:
+        excel_bytes = build_excel_export(rows)
+        st.download_button(
+            '📊 匯出 Excel',
+            data=excel_bytes,
+            file_name=f"文物清單_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx",
+            mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            use_container_width=True,
+            disabled=(len(rows) == 0),
+            help='匯出目前搜尋／篩選後的文物清單'
+        )
+    with count_col:
+        st.caption(f'目前顯示 {len(rows)} 筆文物。Excel 會匯出目前搜尋結果的完整欄位。')
 
     if not rows:
         st.info('目前沒有文物資料。')
