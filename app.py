@@ -438,9 +438,14 @@ def image_ref_to_bytes(ref):
 
 
 def show_image_ref(ref, caption=None, width=None):
-    b=image_ref_to_bytes(ref)
-    if b:
-        st.image(b, caption=caption, width=width)
+    b = image_ref_to_bytes(ref)
+    if not b:
+        return
+    # Streamlit 新版不接受 width=None。沒有指定寬度時直接省略 width 參數。
+    if width is None:
+        st.image(b, caption=caption, use_container_width=True)
+    else:
+        st.image(b, caption=caption, width=int(width))
 
 
 def public_page(item):
@@ -494,7 +499,8 @@ def make_qr(url):
 def public_base_url():
     base = str(get_secret('PUBLIC_BASE_URL', '') or '').strip().rstrip('/')
     if not base:
-        base = 'http://localhost:8501'
+        # 正式部署網址。Secrets 有設定 PUBLIC_BASE_URL 時仍會優先使用 Secrets。
+        base = 'https://artifact-museum-system-a2kgj5xjdnekmtuqpph5wn.streamlit.app'
     return base
 
 
