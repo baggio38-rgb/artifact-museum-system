@@ -238,6 +238,28 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   border:1px solid #173c33 !important;
   font-weight:700 !important;
 }
+
+/* Streamlit 會把按鈕文字包在 p/span 內，必須一起指定白字，
+   否則全域 Markdown 深色字規則會蓋掉按鈕文字。 */
+.stButton > button *,
+.stDownloadButton > button *,
+.stFormSubmitButton > button *,
+.stButton > button p,
+.stDownloadButton > button p,
+.stFormSubmitButton > button p {
+  color:#ffffff !important;
+  fill:#ffffff !important;
+  font-weight:700 !important;
+  opacity:1 !important;
+}
+
+/* 停用按鈕仍保持可辨識，不要變成深底深字。 */
+.stButton > button:disabled *,
+.stDownloadButton > button:disabled *,
+.stFormSubmitButton > button:disabled * {
+  color:#dfe9e5 !important;
+  opacity:.72 !important;
+}
 .stButton > button:hover,
 .stDownloadButton > button:hover,
 .stFormSubmitButton > button:hover {
