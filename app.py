@@ -18,6 +18,7 @@ from PIL import Image
 from docx import Document
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.drawing.image import Image as XLImage
 
 try:
     import gspread
@@ -266,6 +267,28 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   background:#245c4c !important;
   border-color:#245c4c !important;
 }
+
+/* v11：Streamlit DownloadButton 使用 data-testid，直接鎖定實際 DOM。 */
+[data-testid="stDownloadButton"] button,
+[data-testid="stDownloadButton"] button *,
+[data-testid="stDownloadButton"] button p,
+[data-testid="stDownloadButton"] button span,
+[data-testid="stDownloadButton"] button div {
+  color:#ffffff !important;
+  -webkit-text-fill-color:#ffffff !important;
+  fill:#ffffff !important;
+  opacity:1 !important;
+  font-weight:800 !important;
+}
+[data-testid="stDownloadButton"] button {
+  background:#173c33 !important;
+  border:1px solid #173c33 !important;
+}
+[data-testid="stDownloadButton"] button:hover {
+  background:#245c4c !important;
+  border-color:#245c4c !important;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -577,35 +600,79 @@ def make_qr(url):
 
 
 def build_excel_export(rows):
-    """把目前清單匯出為 Excel，保留完整欄位並做基本格式整理。"""
+    """匯出目前清單為 Excel，包含完整欄位、公開網址與實際 QR Code 圖片。"""
     export_rows = rows or []
     df = pd.DataFrame(export_rows)
     for h in HEADERS:
         if h not in df.columns:
             df[h] = ''
-    df = df[HEADERS]
+    df = df[HEADERS].copy()
+
     for col in ['可否展示','可否借出','教育推廣用品','是否公開']:
         if col in df.columns:
             df[col] = df[col].apply(lambda v: '是' if truthy(v) else '否' if str(v).strip() else '')
+
+    # Excel 額外加入可點的公開網址與 QR Code 欄。
+    public_urls = []
+    for _, row in df.iterrows():
+        item_id = str(row.get('ID', '') or '').strip()
+        public_urls.append(artifact_public_url(item_id) if item_id else '')
+    df['公開網址'] = public_urls
+    df['QR Code'] = ''
+
     bio = io.BytesIO()
+    qr_streams = []  # 保存到 workbook 寫完，避免 BytesIO 太早被回收
+
     with pd.ExcelWriter(bio, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='文物清單')
         ws = writer.book['文物清單']
         ws.freeze_panes = 'A2'
         ws.auto_filter.ref = ws.dimensions
+
         header_fill = PatternFill('solid', fgColor='1F5A46')
         header_font = Font(color='FFFFFF', bold=True)
         for cell in ws[1]:
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal='center', vertical='center')
+
+        # 一般欄位寬度與換行。
         for col_idx, col_name in enumerate(df.columns, start=1):
-            values = [str(col_name)] + [str(v or '') for v in df[col_name].tolist()]
-            width = min(max(max((len(v) for v in values), default=8) + 2, 10), 38)
-            ws.column_dimensions[get_column_letter(col_idx)].width = width
-            for cell in ws[get_column_letter(col_idx)]:
+            letter = get_column_letter(col_idx)
+            if col_name == 'QR Code':
+                ws.column_dimensions[letter].width = 18
+                continue
+            if col_name == '公開網址':
+                ws.column_dimensions[letter].width = 55
+            else:
+                values = [str(col_name)] + [str(v or '') for v in df[col_name].tolist()]
+                width = min(max(max((len(v) for v in values), default=8) + 2, 10), 38)
+                ws.column_dimensions[letter].width = width
+            for cell in ws[letter]:
                 if cell.row > 1:
                     cell.alignment = Alignment(vertical='top', wrap_text=True)
+
+        # 公開網址設為可點擊超連結。
+        url_col = df.columns.get_loc('公開網址') + 1
+        qr_col = df.columns.get_loc('QR Code') + 1
+        for row_idx, url in enumerate(public_urls, start=2):
+            if not url:
+                continue
+            url_cell = ws.cell(row=row_idx, column=url_col)
+            url_cell.hyperlink = url
+            url_cell.style = 'Hyperlink'
+
+            qr_bytes = make_qr(url)
+            stream = io.BytesIO(qr_bytes)
+            qr_streams.append(stream)
+            img = XLImage(stream)
+            img.width = 96
+            img.height = 96
+            anchor = f'{get_column_letter(qr_col)}{row_idx}'
+            ws.add_image(img, anchor)
+            ws.row_dimensions[row_idx].height = 78
+            ws.cell(row=row_idx, column=qr_col).alignment = Alignment(horizontal='center', vertical='center')
+
     bio.seek(0)
     return bio.getvalue()
 
